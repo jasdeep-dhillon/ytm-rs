@@ -1,10 +1,11 @@
 {
+  craneLib,
   lib,
-  rustPlatform,
   pkg-config,
   wrapGAppsHook3,
   stdenv,
   nasm,
+  perl,
 
   alsa-lib,
   dbus,
@@ -29,23 +30,29 @@
 let
   cargoToml = fromTOML (builtins.readFile ../Cargo.toml);
   version = cargoToml.package.version;
-
   inherit (stdenv.hostPlatform) isx86_64;
-in
-rustPlatform.buildRustPackage {
-  pname = "ytm-rs";
-  inherit version;
-  src = ./..;
-  cargoLock.lockFile = ../Cargo.lock;
+  src = lib.cleanSourceWith {
+    src = lib.cleanSource ./..;
+    filter =
+      path: _type:
+      let
+        base = baseNameOf (toString path);
+      in
+      !(builtins.elem base [
+        "docs"
+        "installer"
+        "target"
+      ]);
+  };
 
   nativeBuildInputs = [
     pkg-config
     wrapGAppsHook3
+    perl
   ]
   ++ lib.optionals isx86_64 [
     nasm
   ];
-
   buildInputs = [
     alsa-lib
     dbus
@@ -94,22 +101,74 @@ rustPlatform.buildRustPackage {
   # nixpkgs' OpenSSL, not the copy the other Linux builds compile in (Cargo.toml).
   env.OPENSSL_NO_VENDOR = "1";
 
-  postInstall = ''
-    install -Dm644 linux/ytm-rs.desktop $out/share/applications/ytm-rs.desktop
-    install -Dm644 assets/icon/icon.png $out/share/icons/hicolor/256x256/apps/ytm-rs.png
-    install -Dm644 LICENSE $out/share/licenses/ytm-rs/LICENSE
-  '';
+  commonArgs = {
+    inherit src nativeBuildInputs buildInputs;
+    pname = "ytm-rs";
+    inherit version;
+    strictDeps = true;
 
-  checkFlags = [
-    # requires network
-    "--skip=sources::tests::the_proxys_own_name_may_lead_home"
-  ];
-
-  meta = {
-    description = "Aeri, a native YouTube Music client";
-    homepage = "https://github.com/grapedjuice/ytm-rs";
-    license = lib.licenses.gpl3Only;
-    mainProgram = "ytm-rs";
-    platforms = lib.platforms.linux;
+    doCheck = false;
   };
-}
+  cargoArtifacts = craneLib.buildDepsOnly (
+    (removeAttrs commonArgs [ "src" ])
+    // {
+      dummySrc = craneLib.mkDummySrc {
+        inherit src;
+        extraDummyScript = ''
+          rm -rf $out/vendor
+          cp -r ${../vendor} $out/vendor
+        '';
+      };
+    }
+  );
+  cargoVendorDir = craneLib.vendorCargoDeps { inherit src; };
+in
+craneLib.buildPackage (
+  commonArgs
+  // {
+    inherit cargoArtifacts cargoVendorDir;
+    # cargoLock.lockFile = ../Cargo.lock;
+
+    checkFlags = [
+      # requires network
+      "--skip=sources::tests::the_proxys_own_name_may_lead_home"
+    ];
+    # The app loads these at run time rather than linking them. wrapGAppsHook3 builds the
+    # wrapper from gappsWrapperArgs only (makeWrapperArgs isn't read for a Rust package).
+    preFixup = ''
+      gappsWrapperArgs+=(
+        --prefix LD_LIBRARY_PATH : "${
+          lib.makeLibraryPath [
+            libGL
+            libx11
+            libxkbcommon
+            libxcursor
+            libxi
+            libxrandr
+            vulkan-loader
+            wayland
+          ]
+        }"
+        # Recognize song records with parec: the system's first, if it has one.
+        --suffix PATH : "${lib.makeBinPath [ pulseaudio ]}"
+      )
+    '';
+
+    # nixpkgs' OpenSSL, not the copy the other Linux builds compile in (Cargo.toml).
+    env.OPENSSL_NO_VENDOR = "1";
+
+    passthru.postInstall = ''
+      install -Dm644 linux/ytm-rs.desktop $out/share/applications/ytm-rs.desktop
+      install -Dm644 assets/icon/icon.png $out/share/icons/hicolor/256x256/apps/ytm-rs.png
+      install -Dm644 LICENSE $out/share/licenses/ytm-rs/LICENSE
+    '';
+
+    meta = {
+      description = "Aeri, a native YouTube Music client";
+      homepage = "https://github.com/grapedjuice/ytm-rs";
+      license = lib.licenses.gpl3Only;
+      mainProgram = "ytm-rs";
+      platforms = lib.platforms.linux;
+    };
+  }
+)

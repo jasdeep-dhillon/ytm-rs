@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Rect, Label, Sense, Ui, Vec2, pos2, vec2};
 
 use super::widgets::{self, icon_button, menu_divider, named, text_at};
 use super::{Action, App, NpTab, Sleep, karaoke};
@@ -1526,6 +1526,19 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     if cover.clicked() && on_art { app.actions.push(Action::TogglePlay); }
     // The wheel over the cover sets the volume. Full screen's controls on it keep the pointer.
     if cover.hovered() && on_art {
+        let vol = app.audio.volume();
+        let margin_right = 24.0;
+        let margin_vert = 12.0;
+        let track_r = Rect::from_min_max(pos2(art.right() - margin_right, art.top() + margin_vert), pos2(art.right() - margin_right + 2.0, art.bottom() - margin_vert));
+        ui.painter().rect_filled(track_r, 1.0, theme::with_alpha(Color32::WHITE, 0.28));
+        let fill = Rect::from_min_max(pos2(track_r.left(), track_r.bottom() - track_r.height() * vol), track_r.max);
+        ui.painter().rect_filled(fill, 1.0, Color32::WHITE);
+
+        let label_size = vec2(45.0, 30.0);
+        ui.put(
+            Rect::from_min_size(pos2(track_r.left() - label_size.x - margin_right , track_r.bottom() - track_r.height() * vol - label_size.y / 2.0), label_size),
+            Label::new(egui::widget_text::RichText::new(format!("{}%", (vol * 100.0).round() as i32)).size(16.0)),
+        );        
         app.volume_wheel.pointed(hit, round.then(|| (art.center(), art.width() / 2.0)));
     }
     if player {
